@@ -1,10 +1,27 @@
 defaults:
   - transform: gaussian_blur
   - dataset: stl10
+  - model: unet
+  - criterion: mse
+  - optimizer: adam
+  - scheduler: cosine
+  - loader: default
+  - trainer: regression
   - logger: comet
   - training: base
   - metrics: psnr
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
   - _self_
 
 seed: 42
 device: auto
+
+evaluation_transform: ${transform}
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false

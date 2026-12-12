@@ -2,6 +2,7 @@ _target_: src.transforms.blur.GaussianBlur
 
 config:
   _target_: src.transforms.blur.GaussianBlurConfig
+  deterministic: false
   kernel_size: 21
   sigma_min: 0.5
   sigma_max: 4.0

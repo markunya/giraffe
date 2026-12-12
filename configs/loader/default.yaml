@@ -1,0 +1,5 @@
+_target_: src.datasets.loader.LoaderConfig
+batch_size: 32
+eval_batch_size: 32
+num_workers: 0
+validation_fraction: 0.1

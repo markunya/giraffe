@@ -33,7 +33,9 @@ class GaussianBlur(BaseTransform):
     def __init__(self, config: GaussianBlurConfig):
         super().__init__(config)
 
-    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+    def _apply(
+        self, x: torch.Tensor, generator: torch.Generator | None
+    ) -> torch.Tensor:
         if x.ndim != 3:
             raise ValueError(f"Expected image shape [C, H, W], got {tuple(x.shape)}")
         if not x.is_floating_point():
@@ -47,7 +49,9 @@ class GaussianBlur(BaseTransform):
                 f"got {height}x{width}"
             )
 
-        u_x, u_y, u_angle = torch.rand(3, device=x.device, dtype=x.dtype).unbind()
+        u_x, u_y, u_angle = torch.rand(3, generator=generator).to(
+            device=x.device, dtype=x.dtype
+        ).unbind()
         sigma_range = self.config.sigma_max - self.config.sigma_min
         sigma_x = self.config.sigma_min + sigma_range * u_x
         sigma_y = self.config.sigma_min + sigma_range * u_y

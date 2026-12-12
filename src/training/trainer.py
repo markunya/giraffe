@@ -98,65 +98,64 @@ class BaseTrainer(Generic[BatchT], ABC):
         totals: dict[str, float] = defaultdict(float)
         counts: dict[str, int] = defaultdict(int)
 
-        try:
-            if len(self.train_loader) == 0:
-                raise ValueError("Training loader yields no batches; check batch_size and drop_last")
-            iterator = iter(self.train_loader)
-            with tqdm(total=self.config.max_iterations, initial=self.step, desc="Training", unit="batch") as progress:
-                for step in range(self.step + 1, self.config.max_iterations + 1):
-                    self.to_train()
-                    batch = next(iterator)
-                    batch = self.prepare_batch(batch)
-                    values = self.train_step(batch)
-                    self.step = step
+        if len(self.train_loader) == 0:
+            raise ValueError("Training loader yields no batches; check batch_size and drop_last")
+        iterator = iter(self.train_loader)
+        with tqdm(total=self.config.max_iterations, initial=self.step, desc="Training", unit="batch") as progress:
+            for step in range(self.step + 1, self.config.max_iterations + 1):
+                self.to_train()
+                batch = next(iterator)
+                batch = self.prepare_batch(batch)
+                values = self.train_step(batch)
+                self.step = step
 
-                    for name, value in values.items():
-                        totals[name] += value
-                        counts[name] += 1
-                    progress.update(1)
-                    progress.set_postfix(values)
-                    is_last = step == self.config.max_iterations
+                for name, value in values.items():
+                    totals[name] += value
+                    counts[name] += 1
+                progress.update(1)
+                progress.set_postfix(values)
+                is_last = step == self.config.max_iterations
 
-                    if step % self.config.log_every == 0 or is_last:
-                        self.logger.log_metrics(
-                            {name: total / counts[name] for name, total in totals.items()},
-                            step=step,
-                            prefix="train",
+                if step % self.config.log_every == 0 or is_last:
+                    self.logger.log_metrics(
+                        {name: total / counts[name] for name, total in totals.items()},
+                        step=step,
+                        prefix="train",
+                    )
+                    self.logger.log_metrics(self.learning_rates(), step=step, prefix="lr")
+                    totals.clear()
+                    counts.clear()
+
+                if self.val_loader is not None and (step % self.config.val_every == 0 or is_last):
+                    metrics = self.validate()
+                    if self.config.monitor is not None:
+                        value = metrics[self.config.monitor]
+                        metric = self.metrics[self.config.monitor]
+                        improved = self.best_metric is None or (
+                            value > self.best_metric if metric.mode == "max"
+                            else value < self.best_metric
                         )
-                        self.logger.log_metrics(self.learning_rates(), step=step, prefix="lr")
-                        totals.clear()
-                        counts.clear()
+                        if improved:
+                            self.best_metric = value
+                            self.save_checkpoint("best.pt")
 
-                    if self.val_loader is not None and (step % self.config.val_every == 0 or is_last):
-                        metrics = self.validate()
-                        if self.config.monitor is not None:
-                            value = metrics[self.config.monitor]
-                            metric = self.metrics[self.config.monitor]
-                            improved = self.best_metric is None or (
-                                value > self.best_metric if metric.mode == "max"
-                                else value < self.best_metric
-                            )
-                            if improved:
-                                self.best_metric = value
-                                self.save_checkpoint("best.pt")
+                if step % self.config.checkpoint_every == 0 or is_last:
+                    self.save_checkpoint("last.pt")
 
-                    if step % self.config.checkpoint_every == 0 or is_last:
-                        self.save_checkpoint("last.pt")
-        finally:
-            self.logger.close()
-
-    @torch.inference_mode()
     def validate(self) -> dict[str, float]:
-        """Average batch metric means, weighted by the number of images."""
         if self.val_loader is None:
             raise ValueError("Validation requires a finite val_loader")
+        return self.evaluate(self.val_loader, prefix="val")
 
+    @torch.inference_mode()
+    def evaluate(self, loader: DataLoader[BatchT], prefix: str) -> dict[str, float]:
+        """Average batch metric means, weighted by the number of images."""
         training_modes = {name: model.training for name, model in self.models.items()}
         self.to_eval()
         totals = {name: 0.0 for name in self.metrics}
         num_samples = 0
         try:
-            for batch in tqdm(self.val_loader, desc="Validation", leave=False):
+            for batch in tqdm(loader, desc=prefix.capitalize(), leave=False):
                 batch = self.prepare_batch(batch)
                 prediction = self.predict(batch)
                 batch_size = batch.src.shape[0]
@@ -164,16 +163,16 @@ class BaseTrainer(Generic[BatchT], ABC):
                     value = metric(prediction, batch)
                     totals[name] += value * batch_size
                 if num_samples == 0:
-                    self.logger.log_images(batch, prediction, step=self.step, prefix="val")
+                    self.logger.log_images(batch, prediction, step=self.step, prefix=prefix)
                 num_samples += batch_size
 
             if num_samples == 0:
-                raise ValueError("Validation loader yields no samples")
+                raise ValueError(f"{prefix.capitalize()} loader yields no samples")
             values = {name: total / num_samples for name, total in totals.items()}
             self.logger.log_metrics(
                 {self.metrics[name].name: value for name, value in values.items()},
                 step=self.step,
-                prefix="val",
+                prefix=prefix,
             )
             return values
         finally:
