@@ -6,3 +6,4 @@ log_every: 100
 val_every: 500
 checkpoint_every: 1000
 run_dir: runs
+monitor: psnr

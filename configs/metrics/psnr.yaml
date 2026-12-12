@@ -1,0 +1,6 @@
+psnr:
+  _target_: src.metrics.psnr.PSNR
+  config:
+    _target_: src.metrics.psnr.PSNRConfig
+    data_range: 1.0
+    clamp: true

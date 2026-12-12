@@ -3,6 +3,7 @@ defaults:
   - dataset: stl10
   - logger: comet
   - training: base
+  - metrics: psnr
   - _self_
 
 seed: 42
