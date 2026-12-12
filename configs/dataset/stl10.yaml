@@ -1,0 +1,12 @@
+_target_: src.datasets.stl10.STL10Images
+_convert_: all
+
+config:
+  _target_: src.datasets.stl10.STL10Config
+  root: data/stl10
+  source: jxie/stl10
+  revision: 94623d2c7a997ce4923da50e089e340a5236f673
+  split: train
+
+transforms:
+  - ${transform}
