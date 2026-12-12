@@ -3,7 +3,7 @@ from collections.abc import Mapping
 import comet_ml
 import torch
 from omegaconf import DictConfig, OmegaConf
-from PIL import Image
+from PIL import Image, ImageDraw
 from pydantic import BaseModel as PydanticModel, ConfigDict, Field
 
 from src.datasets.base import BaseBatch
@@ -69,24 +69,49 @@ class CometLogger:
         step: int,
         prefix: str = "val",
     ) -> None:
-        images = {"src": batch.src, "prediction": prediction}
-        if batch.tgt is not None:
-            images["tgt"] = batch.tgt
+        names = batch.name[:self.config.max_images]
+        if not names:
+            return
 
-        for index, name in enumerate(batch.name[:self.config.max_images]):
-            for kind, tensors in images.items():
+        images = {"Input": batch.src, "Prediction": prediction}
+        if batch.tgt is not None:
+            images["Target"] = batch.tgt
+
+        tile_width = max(tensors.shape[-1] for tensors in images.values())
+        tile_height = max(tensors.shape[-2] for tensors in images.values())
+        padding, label_height = 12, 20
+        row_height = label_height + tile_height + padding
+        canvas = Image.new(
+            "RGB",
+            (
+                len(images) * (tile_width + padding) + padding,
+                label_height + len(names) * row_height + padding,
+            ),
+            "white",
+        )
+        draw = ImageDraw.Draw(canvas)
+        for column, title in enumerate(images):
+            draw.text((padding + column * (tile_width + padding), 4), title, fill="black")
+
+        for index, name in enumerate(names):
+            top = label_height + index * row_height
+            draw.text((padding, top), name, fill="black")
+            for column, tensors in enumerate(images.values()):
                 image = tensors[index].detach().float().cpu().clamp(0, 1)
                 image_data = image.mul(255).round().to(torch.uint8).permute(1, 2, 0).numpy()
                 if image_data.shape[-1] == 1:
                     image_data = image_data[..., 0]
-                image_name = f"{prefix}/{name}/{kind}"
-                result = self.experiment.log_image(
-                    Image.fromarray(image_data),
-                    name=image_name,
-                    step=step,
-                )
-                if result is None:
-                    raise RuntimeError(f"Comet did not accept image {image_name!r} at step {step}")
+                tile = Image.fromarray(image_data)
+                left = padding + column * (tile_width + padding)
+                canvas.paste(tile, (
+                    left + (tile_width - tile.width) // 2,
+                    top + label_height + (tile_height - tile.height) // 2,
+                ))
+
+        image_name = f"{prefix}/comparison"
+        result = self.experiment.log_image(canvas, name=image_name, step=step)
+        if result is None:
+            raise RuntimeError(f"Comet did not accept image {image_name!r} at step {step}")
 
     def close(self) -> None:
         self.experiment.end()
