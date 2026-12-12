@@ -1,0 +1,7 @@
+defaults:
+  - psnr
+  - _self_
+
+psnr_outside_patch:
+  _target_: src.metrics.psnr_outside_patch.PSNROutsidePatch
+  config: ${metrics.psnr.config}

@@ -1,3 +1,4 @@
+import copy
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
@@ -50,6 +51,11 @@ class BaseDataset(Dataset[BatchT], Generic[BatchT], ABC):
         self.root = config.root.expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.transforms = tuple(transforms)
+
+    def for_evaluation(self, transforms: Sequence[BaseTransform]) -> Self:
+        dataset = copy.copy(self)
+        dataset.transforms = tuple(transforms)
+        return dataset
 
     def _base_batch_collate_impl(self, raw_batch: list[BaseBatch]) -> BaseBatch:
         targets = [sample.tgt for sample in raw_batch if sample.tgt is not None]

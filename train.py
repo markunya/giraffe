@@ -57,9 +57,7 @@ def main(config: DictConfig) -> None:
         json.dumps({"train": train_indices, "validation": validation_indices})
     )
 
-    # The image storage is shared; validation has its own transform instances.
-    validation_dataset = copy.copy(dataset)
-    validation_dataset.transforms = (instantiate(config.evaluation_transform),)
+    validation_dataset = dataset.for_evaluation((instantiate(config.evaluation_transform),))
     train_loader = InfiniteDataloader(
         dataset,
         batch_size=loader_config.batch_size,
@@ -84,7 +82,10 @@ def main(config: DictConfig) -> None:
     device = resolve_device(training_config.device)
     model = instantiate(config.model).to(device)
     criterion = instantiate(config.criterion).to(device)
-    optimizer = instantiate(config.optimizer, params=model.parameters())
+    optimizer = instantiate(
+        config.optimizer,
+        params=(parameter for parameter in model.parameters() if parameter.requires_grad),
+    )
     scheduler = (
         instantiate(config.scheduler, optimizer=optimizer)
         if config.get("scheduler") is not None else None
@@ -116,7 +117,9 @@ def main(config: DictConfig) -> None:
         test_config = copy.deepcopy(config.dataset)
         test_config.config.split = "test"
         test_config.transforms = [config.evaluation_transform]
-        test_dataset = instantiate(test_config)
+        test_dataset = instantiate(test_config).for_evaluation(
+            (instantiate(config.evaluation_transform),)
+        )
         test_loader = DataLoader(
             test_dataset,
             batch_size=loader_config.eval_batch_size,

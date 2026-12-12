@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import random
 from pathlib import Path
 from typing import Generic
@@ -149,17 +149,27 @@ class BaseTrainer(Generic[BatchT], ABC):
         return self.evaluate(self.val_loader, prefix="val")
 
     @torch.inference_mode()
-    def evaluate(self, loader: DataLoader[BatchT], prefix: str) -> dict[str, float]:
-        """Average batch metric means, weighted by the number of images."""
+    def evaluate(
+        self,
+        loader: DataLoader[BatchT],
+        prefix: str,
+        prediction_fn: Callable[[BatchT], torch.Tensor | None] | None = None,
+    ) -> dict[str, float]:
+        """Average batch metric means; a predictor may skip unsupported batches."""
+        predict = self.predict if prediction_fn is None else prediction_fn
         training_modes = {name: model.training for name, model in self.models.items()}
         self.to_eval()
         totals = {name: 0.0 for name in self.metrics}
         num_samples = 0
+        num_seen = 0
         try:
             for batch in tqdm(loader, desc=prefix.capitalize(), leave=False):
                 batch = self.prepare_batch(batch)
-                prediction = self.predict(batch)
                 batch_size = batch.src.shape[0]
+                num_seen += batch_size
+                prediction = predict(batch)
+                if prediction is None:
+                    continue
                 for name, metric in self.metrics.items():
                     value = metric(prediction, batch)
                     totals[name] += value * batch_size
@@ -167,8 +177,13 @@ class BaseTrainer(Generic[BatchT], ABC):
                     self.logger.log_images(batch, prediction, step=self.step, prefix=prefix)
                 num_samples += batch_size
 
-            if num_samples == 0:
+            if num_seen == 0:
                 raise ValueError(f"{prefix.capitalize()} loader yields no samples")
+            self.logger.log_metrics(
+                {"num_samples": float(num_samples)}, step=self.step, prefix=prefix
+            )
+            if num_samples == 0:
+                return {}
             values = {name: total / num_samples for name, total in totals.items()}
             self.logger.log_metrics(
                 {self.metrics[name].name: value for name, value in values.items()},

@@ -1,8 +1,13 @@
+from collections.abc import Sequence
+
 import torch
 from pydantic import Field, PositiveInt, field_validator
 from torch import nn
 
 from src.models.base import BaseModel, BaseModelConfig
+
+
+FiLMParams = tuple[torch.Tensor, torch.Tensor]
 
 
 class UNetConfig(BaseModelConfig):
@@ -59,8 +64,20 @@ class ConvBlock(nn.Module):
             ),
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.layers(x)
+    def forward(
+        self, x: torch.Tensor, film: Sequence[FiLMParams] | None = None
+    ) -> torch.Tensor:
+        if film is None:
+            return self.layers(x)
+        if len(film) != sum(isinstance(layer, nn.Conv2d) for layer in self.layers):
+            raise ValueError("Each convolution requires one FiLM parameter pair")
+        parameters = iter(film)
+        for layer in self.layers:
+            x = layer(x)
+            if isinstance(layer, nn.Conv2d):
+                gamma, beta = next(parameters)
+                x = (1 + gamma[:, :, None, None]) * x + beta[:, :, None, None]
+        return x
 
 
 class UpBlock(nn.Module):
@@ -92,10 +109,11 @@ class UpBlock(nn.Module):
         self,
         x: torch.Tensor,
         skip: torch.Tensor,
+        film: Sequence[FiLMParams] | None = None,
     ) -> torch.Tensor:
         x = self.upsample(x)
         x = torch.cat((x, skip), dim=1)
-        return self.conv_block(x)
+        return self.conv_block(x, film)
 
 
 class UNet(BaseModel):
@@ -137,7 +155,13 @@ class UNet(BaseModel):
             kernel_size=1,
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        film: Sequence[Sequence[FiLMParams]] | None = None,
+    ) -> torch.Tensor:
+        if film is not None and len(film) != len(self.encoder) + len(self.decoder):
+            raise ValueError("Each encoder/decoder block requires its FiLM parameters")
         if x.ndim != 4:
             raise ValueError(
                 f"Expected input shape [B, C, H, W], got {tuple(x.shape)}"
@@ -158,14 +182,17 @@ class UNet(BaseModel):
 
         skips = []
 
-        for block in self.encoder[:-1]:
-            x = block(x)
+        for index, block in enumerate(self.encoder[:-1]):
+            x = block(x, film[index] if film is not None else None)
             skips.append(x)
             x = self.pool(x)
 
-        x = self.encoder[-1](x)
+        index = len(self.encoder) - 1
+        x = self.encoder[-1](x, film[index] if film is not None else None)
 
-        for block, skip in zip(self.decoder, reversed(skips)):
-            x = block(x, skip)
+        for index, (block, skip) in enumerate(
+            zip(self.decoder, reversed(skips)), start=len(self.encoder)
+        ):
+            x = block(x, skip, film[index] if film is not None else None)
 
         return self.output(x)

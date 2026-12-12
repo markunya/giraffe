@@ -43,7 +43,7 @@ class RegressionTrainer(BaseTrainer[BatchT]):
     def train_step(self, batch: BatchT) -> dict[str, float]:
         self.optimizer.zero_grad()
 
-        pred = self.model(batch.src)
+        pred = self.predict(batch)
         loss = self.criterion(pred, batch.tgt)
 
         loss.backward()

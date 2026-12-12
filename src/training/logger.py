@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import comet_ml
 import torch
@@ -69,13 +69,21 @@ class CometLogger:
         step: int,
         prefix: str = "val",
     ) -> None:
-        names = batch.name[:self.config.max_images]
-        if not names:
-            return
-
         images = {"Input": batch.src, "Prediction": prediction}
         if batch.tgt is not None:
             images["Target"] = batch.tgt
+        self.log_comparison(batch.name, images, step, prefix)
+
+    def log_comparison(
+        self,
+        names: Sequence[str],
+        images: Mapping[str, torch.Tensor],
+        step: int,
+        prefix: str = "val",
+    ) -> None:
+        names = names[:self.config.max_images]
+        if not names:
+            return
 
         tile_width = max(tensors.shape[-1] for tensors in images.values())
         tile_height = max(tensors.shape[-2] for tensors in images.values())

@@ -20,13 +20,13 @@ class BaseTransform(ABC):
         self.config = config
 
     def __call__(self, x: torch.Tensor) -> torch.Tensor:
-        generator = self._make_generator(x) if self.config.deterministic else None
+        generator = self.make_generator(x) if self.config.deterministic else None
         return self._apply(x, generator)
 
     @staticmethod
-    def _make_generator(x: torch.Tensor) -> torch.Generator:
+    def make_generator(x: torch.Tensor, namespace: bytes = b"") -> torch.Generator:
         pixels = x.detach().cpu().contiguous().view(torch.uint8).numpy().tobytes()
-        digest = hashlib.blake2b(pixels, digest_size=8).digest()
+        digest = hashlib.blake2b(pixels + namespace, digest_size=8).digest()
         return torch.Generator().manual_seed(int.from_bytes(digest, "little"))
 
     @abstractmethod

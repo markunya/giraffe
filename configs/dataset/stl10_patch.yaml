@@ -1,0 +1,9 @@
+defaults:
+  - stl10
+  - _self_
+
+_target_: src.datasets.stl10_patch.STL10WithPatch
+config:
+  _target_: src.datasets.stl10_patch.STL10WithPatchConfig
+  crop_size: 32
+  deterministic_crop: false
