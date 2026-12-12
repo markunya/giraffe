@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Generic, TypeVar
+from typing import Generic, Self, TypeVar
 
 import torch
 from pydantic import BaseModel as PydanticModel, ConfigDict, Field
@@ -16,6 +16,14 @@ class BaseBatch:
     name: list[str]
     src: torch.Tensor
     tgt: torch.Tensor | None = None
+
+    def to(self, device: torch.device | str) -> Self:
+        """Move tensor fields, including subclass fields, in place."""
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if isinstance(value, torch.Tensor):
+                setattr(self, field.name, value.to(device))
+        return self
 
 
 BatchT = TypeVar("BatchT", bound=BaseBatch)

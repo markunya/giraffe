@@ -1,10 +1,9 @@
 defaults:
   - transform: gaussian_blur
   - dataset: stl10
+  - logger: comet
+  - training: base
   - _self_
 
 seed: 42
 device: auto
-
-comet:
-  project_name: giraffe

@@ -1,0 +1,11 @@
+_target_: src.training.logger.CometLogger
+_convert_: all
+
+config:
+  _target_: src.training.logger.CometLoggerConfig
+  project_name: giraffe
+  workspace: null
+  experiment_name: null
+  experiment_key: null
+  tags: []
+  max_images: 4
