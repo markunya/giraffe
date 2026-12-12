@@ -3,6 +3,7 @@ from collections.abc import Mapping
 import comet_ml
 import torch
 from omegaconf import DictConfig, OmegaConf
+from PIL import Image
 from pydantic import BaseModel as PydanticModel, ConfigDict, Field
 
 from src.datasets.base import BaseBatch
@@ -75,16 +76,17 @@ class CometLogger:
         for index, name in enumerate(batch.name[:self.config.max_images]):
             for kind, tensors in images.items():
                 image = tensors[index].detach().float().cpu().clamp(0, 1)
-                image_data = image.permute(1, 2, 0).numpy()
+                image_data = image.mul(255).round().to(torch.uint8).permute(1, 2, 0).numpy()
                 if image_data.shape[-1] == 1:
                     image_data = image_data[..., 0]
-                self.experiment.log_image(
-                    image_data,
-                    name=f"{prefix}/{name}/{kind}",
+                image_name = f"{prefix}/{name}/{kind}"
+                result = self.experiment.log_image(
+                    Image.fromarray(image_data),
+                    name=image_name,
                     step=step,
-                    image_channels="last",
-                    image_minmax=(0, 1),
                 )
+                if result is None:
+                    raise RuntimeError(f"Comet did not accept image {image_name!r} at step {step}")
 
     def close(self) -> None:
         self.experiment.end()

@@ -2,6 +2,7 @@ _target_: src.training.trainer.TrainerConfig
 
 device: ${device}
 max_iterations: 10000
+max_grad_norm: 1.0
 log_every: 100
 val_every: 500
 checkpoint_every: 1000

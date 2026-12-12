@@ -39,6 +39,7 @@ class TrainerConfig(PydanticModel):
 
     device: str = "auto"
     max_iterations: int = Field(default=10_000, gt=0)
+    max_grad_norm: float | None = Field(default=1.0, gt=0)
     log_every: int = Field(default=100, gt=0)
     val_every: int = Field(default=500, gt=0)
     checkpoint_every: int = Field(default=1_000, gt=0)

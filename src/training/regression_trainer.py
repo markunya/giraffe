@@ -47,6 +47,8 @@ class RegressionTrainer(BaseTrainer[BatchT]):
         loss = self.criterion(pred, batch.tgt)
 
         loss.backward()
+        if self.config.max_grad_norm is not None:
+            nn.utils.clip_grad_norm_(self.model.parameters(), self.config.max_grad_norm)
         self.optimizer.step()
 
         if self.scheduler is not None:
