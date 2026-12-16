@@ -1,0 +1,5 @@
+defaults:
+  - stl10_patch
+  - _self_
+
+_target_: src.datasets.stl10_patch.STL10WithConcatPatch

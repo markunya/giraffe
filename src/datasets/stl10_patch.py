@@ -74,3 +74,13 @@ class STL10WithPatch(STL10Images):
         dataset = super().for_evaluation(transforms)
         dataset.config = self.config.model_copy(update={"deterministic_crop": True})
         return dataset
+
+
+class STL10WithConcatPatch(STL10WithPatch):
+    def __getitem__(self, index: int) -> PatchBatch:
+        sample = super().__getitem__(index)
+        canvas = torch.zeros_like(sample.src)
+        top, left, height, width = sample.crop_box.tolist()
+        canvas[:, top:top + height, left:left + width] = sample.clean_patch
+        sample.src = torch.cat((sample.src, canvas), dim=0)
+        return sample

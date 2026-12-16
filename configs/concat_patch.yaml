@@ -1,0 +1,13 @@
+defaults:
+  - config
+  - override dataset: stl10_concat_patch
+  - override metrics: patch_psnr
+  - _self_
+
+model:
+  config:
+    in_channels: 6
+    out_channels: 3
+
+training:
+  monitor: psnr_outside_patch

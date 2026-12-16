@@ -69,7 +69,11 @@ class CometLogger:
         step: int,
         prefix: str = "val",
     ) -> None:
-        images = {"Input": batch.src, "Prediction": prediction}
+        if batch.src.shape[1] == 6:
+            source, patch = batch.src.split(3, dim=1)
+            images = {"Input": source, "Clean patch": patch, "Prediction": prediction}
+        else:
+            images = {"Input": batch.src, "Prediction": prediction}
         if batch.tgt is not None:
             images["Target"] = batch.tgt
         self.log_comparison(batch.name, images, step, prefix)
