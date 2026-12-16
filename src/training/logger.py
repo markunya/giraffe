@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel as PydanticModel, ConfigDict, Field
 
 from src.datasets.base import BaseBatch
+from src.datasets.stl10_patch import PatchBatch
 
 
 class CometLoggerConfig(PydanticModel):
@@ -70,10 +71,13 @@ class CometLogger:
         prefix: str = "val",
     ) -> None:
         if batch.src.shape[1] == 6:
-            source, patch = batch.src.split(3, dim=1)
-            images = {"Input": source, "Clean patch": patch, "Prediction": prediction}
+            source, condition = batch.src.split(3, dim=1)
+            images = {"Input": source}
+            if isinstance(batch, PatchBatch):
+                images["Clean patch"] = condition
         else:
-            images = {"Input": batch.src, "Prediction": prediction}
+            images = {"Input": batch.src}
+        images["Prediction"] = prediction
         if batch.tgt is not None:
             images["Target"] = batch.tgt
         self.log_comparison(batch.name, images, step, prefix)

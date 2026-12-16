@@ -1,0 +1,29 @@
+defaults:
+  - config
+  - override trainer: oracle
+  - _self_
+
+transform:
+  config:
+    append_covariance: true
+
+model:
+  config:
+    in_channels: 6
+    out_channels: 3
+
+training:
+  max_iterations: 30000
+
+optimizer:
+  lr: 0.0003
+
+scheduler:
+  eta_min: 0.00003
+
+loader:
+  num_workers: 2
+
+logger:
+  config:
+    tags: [oracle]

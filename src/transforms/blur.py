@@ -12,6 +12,7 @@ class GaussianBlurConfig(BaseTransformConfig):
     kernel_size: int = Field(default=21, gt=0)
     sigma_min: float = Field(default=0.5, gt=0)
     sigma_max: float = Field(default=4.0, gt=0)
+    append_covariance: bool = False
 
     @field_validator("kernel_size")
     @classmethod
@@ -68,4 +69,16 @@ class GaussianBlur(BaseTransform):
         weights = kernel[None, None].expand(channels, 1, -1, -1).contiguous()
 
         padded = F.pad(x.unsqueeze(0), (radius, radius, radius, radius), mode="reflect")
-        return F.conv2d(padded, weights, groups=channels).squeeze(0)
+        blurred = F.conv2d(padded, weights, groups=channels).squeeze(0)
+        if not self.config.append_covariance:
+            return blurred
+
+        # Covariance in image coordinates, scaled by the largest possible variance.
+        var_x, var_y = sigma_x.square(), sigma_y.square()
+        covariance = torch.stack((
+            var_x * cos_angle.square() + var_y * sin_angle.square(),
+            (var_x - var_y) * cos_angle * sin_angle,
+            var_x * sin_angle.square() + var_y * cos_angle.square(),
+        )) / self.config.sigma_max**2
+        maps = covariance[:, None, None].expand(-1, height, width)
+        return torch.cat((blurred, maps), dim=0)
