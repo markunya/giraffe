@@ -70,13 +70,9 @@ class CometLogger:
         step: int,
         prefix: str = "val",
     ) -> None:
-        if batch.src.shape[1] == 6:
-            source, condition = batch.src.split(3, dim=1)
-            images = {"Input": source}
-            if isinstance(batch, PatchBatch):
-                images["Clean patch"] = condition
-        else:
-            images = {"Input": batch.src}
+        images = {"Input": batch.src[:, :3]}
+        if isinstance(batch, PatchBatch) and batch.src.shape[1] == 6:
+            images["Clean patch"] = batch.src[:, 3:]
         images["Prediction"] = prediction
         if batch.tgt is not None:
             images["Target"] = batch.tgt

@@ -8,8 +8,8 @@ class OracleTrainer(RegressionTrainer[BaseBatch]):
     def predict_shuffled(self, batch: BaseBatch) -> torch.Tensor | None:
         if batch.src.shape[0] < 2:
             return None
-        image, covariance = batch.src.split(3, dim=1)
-        return self.model(torch.cat((image, covariance.roll(1, dims=0)), dim=1))
+        image, features = batch.src[:, :3], batch.src[:, 3:]
+        return self.model(torch.cat((image, features.roll(1, dims=0)), dim=1))
 
     def validate(self) -> dict[str, float]:
         if self.val_loader is None:

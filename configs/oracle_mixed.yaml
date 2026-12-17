@@ -1,0 +1,18 @@
+defaults:
+  - config
+  - override transform: mixed
+  - override trainer: oracle
+  - _self_
+
+transform:
+  config:
+    append_features: true
+
+model:
+  config:
+    in_channels: 18
+    out_channels: 3
+
+logger:
+  config:
+    tags: [oracle, mixed]

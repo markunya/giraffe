@@ -28,6 +28,41 @@ class GaussianBlurConfig(BaseTransformConfig):
         return self
 
 
+def gaussian_kernel(
+    x: torch.Tensor, radius: int, sigma_x: torch.Tensor, sigma_y: torch.Tensor, angle: torch.Tensor
+) -> torch.Tensor:
+    coordinates = torch.arange(-radius, radius + 1, device=x.device, dtype=x.dtype)
+    grid_y, grid_x = torch.meshgrid(coordinates, coordinates, indexing="ij")
+    cos_angle, sin_angle = angle.cos(), angle.sin()
+    rotated_x = grid_x * cos_angle + grid_y * sin_angle
+    rotated_y = -grid_x * sin_angle + grid_y * cos_angle
+
+    kernel = torch.exp(-0.5 * ((rotated_x / sigma_x) ** 2 + (rotated_y / sigma_y) ** 2))
+    return kernel / kernel.sum()
+
+
+def gaussian_covariance(
+    sigma_x: torch.Tensor, sigma_y: torch.Tensor, angle: torch.Tensor, sigma_max: float
+) -> torch.Tensor:
+    # Covariance in image coordinates, scaled by the largest possible variance.
+    cos_angle, sin_angle = angle.cos(), angle.sin()
+    var_x, var_y = sigma_x.square(), sigma_y.square()
+    return torch.stack((
+        var_x * cos_angle.square() + var_y * sin_angle.square(),
+        (var_x - var_y) * cos_angle * sin_angle,
+        var_x * sin_angle.square() + var_y * cos_angle.square(),
+    )) / sigma_max**2
+
+
+def filter_image(x: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
+    channels = x.shape[0]
+    radius = kernel.shape[-1] // 2
+    weights = kernel[None, None].expand(channels, 1, -1, -1).contiguous()
+
+    padded = F.pad(x.unsqueeze(0), (radius, radius, radius, radius), mode="reflect")
+    return F.conv2d(padded, weights, groups=channels).squeeze(0)
+
+
 class GaussianBlur(BaseTransform):
     config: GaussianBlurConfig
 
@@ -42,7 +77,7 @@ class GaussianBlur(BaseTransform):
         if not x.is_floating_point():
             raise TypeError("GaussianBlur expects a floating-point image")
 
-        channels, height, width = x.shape
+        height, width = x.shape[-2:]
         radius = self.config.kernel_size // 2
         if height <= radius or width <= radius:
             raise ValueError(
@@ -58,27 +93,11 @@ class GaussianBlur(BaseTransform):
         sigma_y = self.config.sigma_min + sigma_range * u_y
         angle = math.pi * u_angle
 
-        coordinates = torch.arange(-radius, radius + 1, device=x.device, dtype=x.dtype)
-        grid_y, grid_x = torch.meshgrid(coordinates, coordinates, indexing="ij")
-        cos_angle, sin_angle = angle.cos(), angle.sin()
-        rotated_x = grid_x * cos_angle + grid_y * sin_angle
-        rotated_y = -grid_x * sin_angle + grid_y * cos_angle
-
-        kernel = torch.exp(-0.5 * ((rotated_x / sigma_x) ** 2 + (rotated_y / sigma_y) ** 2))
-        kernel = kernel / kernel.sum()
-        weights = kernel[None, None].expand(channels, 1, -1, -1).contiguous()
-
-        padded = F.pad(x.unsqueeze(0), (radius, radius, radius, radius), mode="reflect")
-        blurred = F.conv2d(padded, weights, groups=channels).squeeze(0)
+        kernel = gaussian_kernel(x, radius, sigma_x, sigma_y, angle)
+        blurred = filter_image(x, kernel)
         if not self.config.append_covariance:
             return blurred
 
-        # Covariance in image coordinates, scaled by the largest possible variance.
-        var_x, var_y = sigma_x.square(), sigma_y.square()
-        covariance = torch.stack((
-            var_x * cos_angle.square() + var_y * sin_angle.square(),
-            (var_x - var_y) * cos_angle * sin_angle,
-            var_x * sin_angle.square() + var_y * cos_angle.square(),
-        )) / self.config.sigma_max**2
+        covariance = gaussian_covariance(sigma_x, sigma_y, angle, self.config.sigma_max)
         maps = covariance[:, None, None].expand(-1, height, width)
         return torch.cat((blurred, maps), dim=0)

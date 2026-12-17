@@ -72,6 +72,8 @@ def main(config: DictConfig) -> None:
         batch_size=loader_config.eval_batch_size,
         num_workers=loader_config.num_workers,
         collate_fn=validation_dataset.collate_fn,
+        # Extra validation passes must not advance the training RNG.
+        generator=torch.Generator().manual_seed(config.seed),
         shuffle=False,
     )
     print(
@@ -109,6 +111,8 @@ def main(config: DictConfig) -> None:
             logger=logger,
             _convert_="all",
         )
+        # Start data augmentation from the same seed regardless of model size.
+        torch.manual_seed(config.seed)
         trainer.fit()
 
         checkpoint_name = "best.pt" if training_config.monitor is not None else "last.pt"
