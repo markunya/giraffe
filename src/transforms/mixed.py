@@ -57,8 +57,8 @@ def motion_kernel(x: torch.Tensor, length: int, angle: float) -> torch.Tensor:
 
 def resize(x: torch.Tensor, size: tuple[int, int], mode: str) -> torch.Tensor:
     return F.interpolate(
-        x[None], size=size, mode=mode, align_corners=False, antialias=True
-    )[0].clamp(0, 1)
+        x, size=size, mode=mode, align_corners=False, antialias=True
+    ).clamp(0, 1)
 
 
 def jpeg(x: torch.Tensor, quality: int) -> torch.Tensor:
@@ -85,6 +85,17 @@ class MixedDegradation(BaseTransform):
     ) -> torch.Tensor:
         if x.ndim != 3 or x.shape[0] != 3 or not x.is_floating_point():
             raise ValueError("MixedDegradation expects a floating-point RGB tensor [3, H, W]")
+        return self.degrade_batch(x.unsqueeze(0), generator, trace)[0]
+
+    def degrade_batch(
+        self,
+        x: torch.Tensor,
+        generator: torch.Generator | None,
+        trace: list[str] | None = None,
+    ) -> torch.Tensor:
+        """Share operation parameters across photos, drawing independent pixel noise."""
+        if x.ndim != 4 or x.shape[1] != 3 or not x.is_floating_point():
+            raise ValueError("Expected a floating-point RGB batch [B, 3, H, W]")
         config = self.config
         height, width = x.shape[-2:]
         # Blur flags (2), covariance (3), motion (3), resize (2), noise (3), JPEG (2).
@@ -162,7 +173,7 @@ class MixedDegradation(BaseTransform):
             quality = integer(config.jpeg_quality)
             if features is not None:
                 features[13] = quality / 100
-            x = jpeg(x, quality)
+            x = torch.stack([jpeg(image, quality) for image in x])
             if trace is not None:
                 trace.append(f"JPEG {quality}")
 
@@ -175,12 +186,12 @@ class MixedDegradation(BaseTransform):
             quality = integer(config.second_jpeg_quality)
             if features is not None:
                 features[14] = quality / 100
-            x = jpeg(x, quality)
+            x = torch.stack([jpeg(image, quality) for image in x])
             if trace is not None:
                 trace.append(f"JPEG {quality}")
 
         x = x.clamp(0, 1)
         if features is None:
             return x
-        maps = features[:, None, None].expand(-1, height, width)
-        return torch.cat((x, maps), dim=0)
+        maps = features[None, :, None, None].expand(x.shape[0], -1, height, width)
+        return torch.cat((x, maps), dim=1)

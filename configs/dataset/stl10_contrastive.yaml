@@ -1,0 +1,8 @@
+defaults:
+  - stl10
+  - _self_
+
+_target_: src.datasets.stl10_contrastive.STL10Contrastive
+config:
+  _target_: src.datasets.stl10_contrastive.STL10ContrastiveConfig
+  crop_size: 32

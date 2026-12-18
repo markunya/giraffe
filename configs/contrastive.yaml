@@ -1,0 +1,29 @@
+defaults:
+  - config
+  - override transform: mixed
+  - override dataset: stl10_contrastive
+  - override model: degradation_encoder
+  - override criterion: info_nce
+  - override optimizer: adamw
+  - override trainer: contrastive
+  - override metrics: contrastive
+  - _self_
+
+loader:
+  # Each pair of photos yields four (degraded, clean) examples.
+  batch_size: 100
+  eval_batch_size: ${loader.batch_size}
+  num_workers: 2
+
+training:
+  max_iterations: 30000
+  max_grad_norm: 1.0
+  val_every: 500
+  monitor: retrieval_accuracy@1
+
+scheduler:
+  eta_min: 0.00003
+
+logger:
+  config:
+    tags: [contrastive, mixed]

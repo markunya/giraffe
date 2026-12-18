@@ -55,12 +55,12 @@ def gaussian_covariance(
 
 
 def filter_image(x: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
-    channels = x.shape[0]
+    channels = x.shape[-3]
     radius = kernel.shape[-1] // 2
     weights = kernel[None, None].expand(channels, 1, -1, -1).contiguous()
 
-    padded = F.pad(x.unsqueeze(0), (radius, radius, radius, radius), mode="reflect")
-    return F.conv2d(padded, weights, groups=channels).squeeze(0)
+    padded = F.pad(x, (radius, radius, radius, radius), mode="reflect")
+    return F.conv2d(padded, weights, groups=channels)
 
 
 class GaussianBlur(BaseTransform):

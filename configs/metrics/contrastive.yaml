@@ -1,0 +1,16 @@
+retrieval_accuracy@1:
+  _target_: src.metrics.contrastive.RetrievalAccuracy
+  config:
+    _target_: src.metrics.base.BaseMetricConfig
+positive_cosine:
+  _target_: src.metrics.contrastive.PositiveSimilarity
+  config:
+    _target_: src.metrics.base.BaseMetricConfig
+negative_cosine:
+  _target_: src.metrics.contrastive.NegativeSimilarity
+  config:
+    _target_: src.metrics.base.BaseMetricConfig
+hard_negative_cosine:
+  _target_: src.metrics.contrastive.HardNegativeSimilarity
+  config:
+    _target_: src.metrics.base.BaseMetricConfig

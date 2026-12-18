@@ -148,6 +148,13 @@ class BaseTrainer(Generic[BatchT], ABC):
             raise ValueError("Validation requires a finite val_loader")
         return self.evaluate(self.val_loader, prefix="val")
 
+    def evaluate_batch(
+        self, batch: BatchT, prediction: torch.Tensor, prefix: str, log_examples: bool
+    ) -> dict[str, float]:
+        if log_examples:
+            self.logger.log_images(batch, prediction, step=self.step, prefix=prefix)
+        return {name: metric(prediction, batch) for name, metric in self.metrics.items()}
+
     @torch.inference_mode()
     def evaluate(
         self,
@@ -159,7 +166,7 @@ class BaseTrainer(Generic[BatchT], ABC):
         predict = self.predict if prediction_fn is None else prediction_fn
         training_modes = {name: model.training for name, model in self.models.items()}
         self.to_eval()
-        totals = {name: 0.0 for name in self.metrics}
+        totals: dict[str, float] = defaultdict(float)
         num_samples = 0
         num_seen = 0
         try:
@@ -170,11 +177,9 @@ class BaseTrainer(Generic[BatchT], ABC):
                 prediction = predict(batch)
                 if prediction is None:
                     continue
-                for name, metric in self.metrics.items():
-                    value = metric(prediction, batch)
+                scores = self.evaluate_batch(batch, prediction, prefix, log_examples=num_samples == 0)
+                for name, value in scores.items():
                     totals[name] += value * batch_size
-                if num_samples == 0:
-                    self.logger.log_images(batch, prediction, step=self.step, prefix=prefix)
                 num_samples += batch_size
 
             if num_seen == 0:
@@ -186,7 +191,10 @@ class BaseTrainer(Generic[BatchT], ABC):
                 return {}
             values = {name: total / num_samples for name, total in totals.items()}
             self.logger.log_metrics(
-                {self.metrics[name].name: value for name, value in values.items()},
+                {
+                    (self.metrics[name].name if name in self.metrics else name): value
+                    for name, value in values.items()
+                },
                 step=self.step,
                 prefix=prefix,
             )
@@ -258,5 +266,5 @@ class BaseTrainer(Generic[BatchT], ABC):
 
     @abstractmethod
     def predict(self, batch: BatchT) -> torch.Tensor:
-        """Return restored images for the batch."""
+        """Return model predictions for the batch."""
         ...

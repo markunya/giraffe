@@ -3,14 +3,14 @@ config:
   _target_: src.transforms.mixed.MixedDegradationConfig
   deterministic: false
   append_features: false
-  blur_probability: 0.95
-  gaussian_sigma: [0.8, 3.2]
-  motion_length: [5, 15]
-  downsample_probability: 1.0
-  scale: [2.0, 4.0]
-  noise_probability: 0.9
-  noise_std_255: [5.0, 18.0]
-  jpeg_probability: 1.0
-  second_jpeg_probability: 0.45
-  jpeg_quality: [15, 65]
-  second_jpeg_quality: [25, 75]
+  blur_probability: 0.8
+  gaussian_sigma: [0.2, 2.5]
+  motion_length: [3, 11]
+  downsample_probability: 0.9
+  scale: [1.5, 3.0]
+  noise_probability: 0.7
+  noise_std_255: [2.0, 10.0]
+  jpeg_probability: 0.9
+  second_jpeg_probability: 0.3
+  jpeg_quality: [25, 95]
+  second_jpeg_quality: [40, 95]

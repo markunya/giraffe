@@ -1,0 +1,2 @@
+_target_: src.training.info_nce.InfoNCE
+temperature: 0.1
