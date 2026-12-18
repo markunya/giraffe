@@ -1,0 +1,17 @@
+defaults:
+  - gan
+  - override model: film_unet
+  - _self_
+
+model:
+  config:
+    checkpoint: null
+    freeze_backbone: false
+    encoder_checkpoint: checkpoints/degradation_encoder-stl10_contrastive-info_nce-132e/best.pt
+    freeze_encoder: true
+    encoder_channels: [32, 64, 128]
+    film_init_std: 0.0
+
+logger:
+  config:
+    tags: [gan, mixed, film]

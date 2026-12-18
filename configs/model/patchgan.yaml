@@ -1,0 +1,6 @@
+_target_: src.models.patchgan.PatchGAN
+_convert_: all
+config:
+  _target_: src.models.patchgan.PatchGANConfig
+  in_channels: 6
+  channels: [64, 128, 256, 512]

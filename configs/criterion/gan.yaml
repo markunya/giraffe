@@ -1,0 +1,30 @@
+# @package _global_
+generator:
+  losses:
+    reconstruction:
+      coef: 1.0
+      inputs: [prediction, target]
+      loss:
+        _target_: torch.nn.L1Loss
+    adversarial:
+      coef: 0.01
+      inputs: [fake_logits]
+      loss:
+        _target_: src.losses.GeneratorHingeLoss
+
+criterion:
+  _target_: src.losses.LossBuilder
+  _convert_: all
+  losses: ${generator.losses}
+
+discriminator:
+  losses:
+    adversarial:
+      coef: 1.0
+      inputs: [real_logits, fake_logits]
+      loss:
+        _target_: src.losses.DiscriminatorHingeLoss
+  criterion:
+    _target_: src.losses.LossBuilder
+    _convert_: all
+    losses: ${discriminator.losses}

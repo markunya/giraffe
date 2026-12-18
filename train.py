@@ -16,6 +16,19 @@ from src.datasets.loader import InfiniteDataloader
 from src.training.trainer import resolve_device
 
 
+def build_optimization(config: DictConfig, model: torch.nn.Module):
+    optimizer = instantiate(
+        config.optimizer,
+        params=(parameter for parameter in model.parameters() if parameter.requires_grad),
+        _convert_="all",
+    )
+    scheduler = (
+        instantiate(config.scheduler, optimizer=optimizer)
+        if config.get("scheduler") is not None else None
+    )
+    return optimizer, scheduler
+
+
 @hydra.main(version_base="1.3", config_path="configs", config_name="config")
 def main(config: DictConfig) -> None:
     name = config.logger.config.experiment_name
@@ -84,14 +97,21 @@ def main(config: DictConfig) -> None:
     device = resolve_device(training_config.device)
     model = instantiate(config.model).to(device)
     criterion = instantiate(config.criterion).to(device)
-    optimizer = instantiate(
-        config.optimizer,
-        params=(parameter for parameter in model.parameters() if parameter.requires_grad),
-    )
-    scheduler = (
-        instantiate(config.scheduler, optimizer=optimizer)
-        if config.get("scheduler") is not None else None
-    )
+    optimizer, scheduler = build_optimization(config, model)
+    trainer_kwargs = {}
+    if "discriminator" in config:
+        # FiLM consumes extra random draws after the shared U-Net is initialized.
+        torch.manual_seed(config.seed + 1)
+        disc = config.discriminator
+        discriminator = instantiate(disc.model).to(device)
+        disc_optimizer, disc_scheduler = build_optimization(disc, discriminator)
+        trainer_kwargs = {
+            "discriminator": discriminator,
+            "discriminator_optimizer": disc_optimizer,
+            "discriminator_scheduler": disc_scheduler,
+            "discriminator_criterion": instantiate(disc.criterion).to(device),
+        }
+        print(discriminator, flush=True)
     metrics = instantiate(config.metrics, _convert_="all")
     print(f"Device: {device}\n{model}", flush=True)
 
@@ -110,6 +130,7 @@ def main(config: DictConfig) -> None:
             metrics=metrics,
             logger=logger,
             _convert_="all",
+            **trainer_kwargs,
         )
         # Start data augmentation from the same seed regardless of model size.
         torch.manual_seed(config.seed)

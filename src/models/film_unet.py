@@ -13,6 +13,9 @@ from src.models.unet import UNet, UNetConfig
 class FiLMUNetConfig(BaseModelConfig):
     backbone: UNetConfig = Field(default_factory=UNetConfig)
     checkpoint: Path | None = None
+    freeze_backbone: bool = True
+    encoder_checkpoint: Path | None = None
+    freeze_encoder: bool = False
     encoder_channels: tuple[PositiveInt, ...] = Field(
         default=(16, 32, 64), min_length=1
     )
@@ -21,6 +24,8 @@ class FiLMUNetConfig(BaseModelConfig):
 
     @model_validator(mode="after")
     def validate_norm_groups(self) -> Self:
+        if self.freeze_encoder and self.encoder_checkpoint is None:
+            raise ValueError("A frozen encoder requires encoder_checkpoint")
         if any(channels % self.norm_groups for channels in self.encoder_channels):
             raise ValueError("encoder_channels must be divisible by norm_groups")
         return self
@@ -36,8 +41,9 @@ class FiLMUNet(BaseModel):
                 config.checkpoint.expanduser(), map_location="cpu", weights_only=True
             )
             self.backbone.load_state_dict(state["models"]["model"], strict=True)
-        self.backbone.requires_grad_(False)
-        self.backbone.eval()
+        if config.freeze_backbone:
+            self.backbone.requires_grad_(False)
+            self.backbone.eval()
 
         channels = config.encoder_channels
         pair_channels = config.backbone.in_channels + config.backbone.out_channels
@@ -51,12 +57,27 @@ class FiLMUNet(BaseModel):
             )
             for block in blocks
         )
-        for layer in self.encoder.modules():
-            if isinstance(layer, nn.Conv2d):
-                nn.init.kaiming_normal_(layer.weight, mode="fan_out", nonlinearity="relu")
-            elif isinstance(layer, nn.GroupNorm):
-                nn.init.ones_(layer.weight)
-                nn.init.zeros_(layer.bias)
+        if config.encoder_checkpoint is not None:
+            state = torch.load(
+                config.encoder_checkpoint.expanduser(), map_location="cpu", weights_only=True
+            )
+            # Contrastive checkpoints also contain a projector used only for InfoNCE.
+            self.encoder.load_state_dict({
+                key.removeprefix("encoder."): value
+                for key, value in state["models"]["model"].items()
+                if key.startswith("encoder.")
+            }, strict=True)
+        else:
+            for layer in self.encoder.modules():
+                if isinstance(layer, nn.Conv2d):
+                    nn.init.kaiming_normal_(layer.weight, mode="fan_out", nonlinearity="relu")
+                elif isinstance(layer, nn.GroupNorm):
+                    nn.init.ones_(layer.weight)
+                    nn.init.zeros_(layer.bias)
+        if config.freeze_encoder:
+            self.encoder.requires_grad_(False)
+            self.encoder.eval()
+
         for block_heads in self.film_heads:
             for head in block_heads:
                 nn.init.normal_(head.weight, std=config.film_init_std)
@@ -64,7 +85,10 @@ class FiLMUNet(BaseModel):
 
     def train(self, mode: bool = True) -> Self:
         super().train(mode)
-        self.backbone.eval()
+        if self.config.freeze_backbone:
+            self.backbone.eval()
+        if self.config.freeze_encoder:
+            self.encoder.eval()
         return self
 
     def forward(
