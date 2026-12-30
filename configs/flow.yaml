@@ -17,6 +17,7 @@ training:
   val_every: 5000
   monitor: psnr_outside_mask
   ema_decay: 0.9999
+  ema_snapshot_steps: [5000, 10000, 20000]
   sampling_steps: 32
   num_candidates: 8
   sampling_seed: ${seed}

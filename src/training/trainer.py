@@ -224,6 +224,9 @@ class BaseTrainer(Generic[BatchT], ABC):
                 "mps": torch.mps.get_rng_state() if torch.backends.mps.is_available() else None,
             },
         }
+        return self._write_checkpoint(filename, state)
+
+    def _write_checkpoint(self, filename: str, state: dict) -> Path:
         path = self.config.run_dir.expanduser().resolve() / "checkpoints" / filename
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path = path.with_suffix(path.suffix + ".tmp")

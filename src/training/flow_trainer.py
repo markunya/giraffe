@@ -21,6 +21,7 @@ from src.training.trainer import BaseTrainer, TrainerConfig
 
 class FlowMatchingTrainerConfig(TrainerConfig):
     ema_decay: float = Field(default=0.9999, ge=0, lt=1)
+    ema_snapshot_steps: tuple[PositiveInt, ...] = ()
     sampling_steps: PositiveInt = 32
     num_candidates: PositiveInt = 8
     sampling_seed: int = 42
@@ -95,6 +96,15 @@ class FlowMatchingTrainer(BaseTrainer[MaskedBatch]):
         decay = min(self.config.ema_decay, self.step / (self.step + 10))
         update = get_ema_multi_avg_fn(decay)
         update(list(self.ema.parameters()), list(self.model.parameters()), self.step)
+
+        # BaseTrainer advances self.step only after train_step returns.
+        completed_step = self.step + 1
+        if completed_step in self.config.ema_snapshot_steps:
+            self._write_checkpoint(f"ema_{completed_step}.pt", {
+                "step": completed_step,
+                "model_config": self.ema.config.model_dump(mode="json"),
+                "models": {"ema": self.ema.state_dict()},
+            })
         return {"loss": loss.item(), "grad_norm": norm.item()}
 
     @torch.inference_mode()
