@@ -15,5 +15,10 @@ dependencies = [
     "tqdm>=4,<5",
 ]
 
+[project.optional-dependencies]
+perceptual = [
+    "lpips>=0.1.4,<0.2",
+]
+
 [tool.uv]
 package = false

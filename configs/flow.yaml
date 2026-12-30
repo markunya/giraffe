@@ -1,0 +1,38 @@
+defaults:
+  - config
+  - override transform: mixed
+  - override dataset: stl10_masked
+  - override model: flow_unet
+  - override optimizer: adamw
+  - override trainer: flow
+  - override metrics: flow
+  - _self_
+
+criterion:
+  reduction: none
+
+training:
+  _target_: src.training.flow_trainer.FlowMatchingTrainerConfig
+  max_iterations: 100000
+  val_every: 5000
+  monitor: psnr_outside_mask
+  ema_decay: 0.9999
+  sampling_steps: 32
+  num_candidates: 8
+  sampling_seed: ${seed}
+  log_lpips: false
+
+loader:
+  batch_size: 32
+  eval_batch_size: 16
+  num_workers: 2
+  validation_limit: 128
+
+optimizer:
+  lr: 0.0002
+scheduler:
+  eta_min: 0.00002
+
+logger:
+  config:
+    tags: [flow, mixed, masked]

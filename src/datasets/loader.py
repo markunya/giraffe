@@ -15,6 +15,7 @@ class LoaderConfig(PydanticModel):
     eval_batch_size: int = Field(default=32, gt=0)
     num_workers: int = Field(default=0, ge=0)
     validation_fraction: float = Field(default=0.05, gt=0, lt=1)
+    validation_limit: int | None = Field(default=None, gt=0)
 
 
 class InfiniteDataloader(DataLoader[BatchT]):

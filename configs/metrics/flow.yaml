@@ -1,0 +1,7 @@
+psnr_outside_mask:
+  _target_: src.metrics.flow.FlowPSNR
+  config:
+    _target_: src.metrics.psnr.PSNRConfig
+best_psnr_outside_mask:
+  _target_: src.metrics.flow.BestFlowPSNR
+  config: ${metrics.psnr_outside_mask.config}

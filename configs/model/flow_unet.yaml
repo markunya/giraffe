@@ -1,0 +1,11 @@
+_target_: src.models.flow_unet.FlowUNet
+_convert_: all
+config:
+  _target_: src.models.flow_unet.FlowUNetConfig
+  channels: [64, 128, 192, 256]
+  blocks_per_level: 2
+  attention_levels: [2, 3]
+  heads: 4
+  norm_groups: 32
+  time_dim: 256
+  dropout: 0.1

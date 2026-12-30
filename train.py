@@ -68,7 +68,7 @@ def main(config: DictConfig) -> None:
     indices = torch.randperm(
         len(dataset), generator=torch.Generator().manual_seed(config.seed)
     ).tolist()
-    validation_indices = indices[:validation_size]
+    validation_indices = indices[:validation_size][:loader_config.validation_limit]
     train_indices = indices[validation_size:]
     (run_dir / "split_indices.json").write_text(
         json.dumps({"train": train_indices, "validation": validation_indices})

@@ -1,0 +1,14 @@
+defaults:
+  - stl10
+  - _self_
+
+_target_: src.datasets.stl10_masked.STL10Masked
+config:
+  _target_: src.datasets.stl10_masked.STL10MaskedConfig
+  empty_probability: 0.3
+  rectangle_probability: 0.4
+  multiple_probability: 0.2
+  irregular_probability: 0.1
+  min_side: 0.125
+  max_side: 0.5
+  deterministic_mask: false
