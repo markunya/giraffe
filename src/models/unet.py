@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from pathlib import Path
 
 import torch
 from pydantic import Field, PositiveInt, field_validator
@@ -11,6 +12,7 @@ FiLMParams = tuple[torch.Tensor, torch.Tensor]
 
 
 class UNetConfig(BaseModelConfig):
+    checkpoint: Path | None = None
     in_channels: int = Field(default=3, gt=0)
     out_channels: int = Field(
         default_factory=lambda data: data["in_channels"],
@@ -154,6 +156,13 @@ class UNet(BaseModel):
             config.out_channels,
             kernel_size=1,
         )
+
+        if config.checkpoint is not None:
+            self.load_regression_weights(config.checkpoint)
+
+    def load_regression_weights(self, path: Path) -> None:
+        state = torch.load(path.expanduser(), map_location="cpu", weights_only=True)
+        self.load_state_dict(state["models"]["model"], strict=True)
 
     def forward(
         self,

@@ -5,7 +5,6 @@ defaults:
 
 model:
   config:
-    checkpoint: null
     freeze_backbone: false
     encoder_checkpoint: checkpoints/degradation_encoder-stl10_contrastive-info_nce-132e/best.pt
     freeze_encoder: true

@@ -37,10 +37,7 @@ class FiLMUNet(BaseModel):
         self.config = config
         self.backbone = UNet(config.backbone)
         if config.checkpoint is not None:
-            state = torch.load(
-                config.checkpoint.expanduser(), map_location="cpu", weights_only=True
-            )
-            self.backbone.load_state_dict(state["models"]["model"], strict=True)
+            self.backbone.load_regression_weights(config.checkpoint)
         if config.freeze_backbone:
             self.backbone.requires_grad_(False)
             self.backbone.eval()

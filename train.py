@@ -47,6 +47,10 @@ def main(config: DictConfig) -> None:
     config.evaluation_transform = OmegaConf.merge(
         config.evaluation_transform, {"config": {"deterministic": True}}
     )
+    if "discriminator" in config and config.get("scheduler") is not None and config.scheduler.T_max is None:
+        config.scheduler.T_max = (
+            config.training.max_iterations - config.training.discriminator_warmup
+        )
     OmegaConf.resolve(config)
     OmegaConf.save(config, run_dir / "config.yaml")
     print(f"Experiment: {name}\nRun directory: {run_dir}", flush=True)

@@ -1,6 +1,8 @@
 from collections.abc import Mapping
+from typing import Self
 
 import torch
+from pydantic import Field, model_validator
 from torch import nn
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
@@ -17,10 +19,23 @@ from src.training.logger import CometLogger
 from src.training.trainer import BaseTrainer, TrainerConfig
 
 
+class GANTrainerConfig(TrainerConfig):
+    discriminator_warmup: int = Field(default=0, ge=0)
+    adversarial_ramp: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_warmup(self) -> Self:
+        if self.discriminator_warmup >= self.max_iterations:
+            raise ValueError("Discriminator warmup must leave at least one generator update")
+        return self
+
+
 class GANTrainer(BaseTrainer[PatchBatch]):
+    config: GANTrainerConfig
+
     def __init__(
         self,
-        config: TrainerConfig,
+        config: GANTrainerConfig,
         model: UNet | FiLMUNet,
         optimizer: Optimizer,
         criterion: LossBuilder,
@@ -59,19 +74,27 @@ class GANTrainer(BaseTrainer[PatchBatch]):
             return self.generator(batch.src, batch.blurred_patch, batch.clean_patch)
         return self.generator(batch.src)
 
-    def _step(self, name: str, loss: torch.Tensor) -> None:
+    def _step(self, name: str, loss: torch.Tensor) -> float:
         loss.backward()
-        if self.config.max_grad_norm is not None:
-            nn.utils.clip_grad_norm_(self.models[name].parameters(), self.config.max_grad_norm)
+        grad_norm = nn.utils.clip_grad_norm_(
+            self.models[name].parameters(), self.config.max_grad_norm or float("inf")
+        )
         self.optimizers[name].step()
         if name in self.schedulers:
             self.schedulers[name].step()
+        return grad_norm.item()
 
     def train_step(self, batch: PatchBatch) -> dict[str, float]:
         if batch.tgt is None:
             raise ValueError("GAN training requires clean target images")
-        self.optimizers["generator"].zero_grad(set_to_none=True)
-        prediction = self.predict(batch)
+        generator_step = self.step + 1 - self.config.discriminator_warmup
+        warming_up = generator_step <= 0
+        if warming_up:
+            self.generator.eval()
+        else:
+            self.optimizers["generator"].zero_grad(set_to_none=True)
+        with torch.set_grad_enabled(not warming_up):
+            prediction = self.predict(batch)
 
         self.optimizers["discriminator"].zero_grad(set_to_none=True)
         # A single forward gives real and fake pairs the same spectral normalization.
@@ -82,23 +105,35 @@ class GANTrainer(BaseTrainer[PatchBatch]):
         d_loss, d_metrics = self.discriminator_criterion(
             real_logits=real_logits, fake_logits=fake_logits
         )
-        self._step("discriminator", d_loss)
+        d_metrics["grad_norm"] = self._step("discriminator", d_loss)
+        d_metrics["real_logits"] = real_logits.detach().mean().item()
+        d_metrics["fake_logits"] = fake_logits.detach().mean().item()
+        metrics = {f"discriminator/{key}": value for key, value in d_metrics.items()}
+        if warming_up:
+            return {**metrics, "generator/adversarial_coef": 0.0}
+
+        ramp = self.config.adversarial_ramp
+        scale = min(generator_step / ramp, 1.0) if ramp else 1.0
 
         # Freeze spectral norm updates too, keeping the gradient to the generator.
         self.discriminator.requires_grad_(False).eval()
         try:
             g_loss, g_metrics = self.generator_criterion(
+                scales={"adversarial": scale},
                 prediction=prediction,
                 target=batch.tgt,
                 fake_logits=self.discriminator(batch.src, prediction),
             )
-            self._step("generator", g_loss)
+            g_metrics["grad_norm"] = self._step("generator", g_loss)
+            g_metrics["adversarial_coef"] = (
+                self.generator_criterion.terms["adversarial"].coef * scale
+            )
         finally:
             self.discriminator.requires_grad_(True).train()
 
         return {
             **{f"generator/{key}": value for key, value in g_metrics.items()},
-            **{f"discriminator/{key}": value for key, value in d_metrics.items()},
+            **metrics,
         }
 
     def predict_shuffled(self, batch: PatchBatch) -> torch.Tensor | None:

@@ -27,7 +27,9 @@ class LossBuilder(nn.Module):
         self.terms = terms
         self.losses = nn.ModuleDict({name: term.loss for name, term in terms.items()})
 
-    def forward(self, **tensors: torch.Tensor) -> tuple[torch.Tensor, dict[str, float]]:
+    def forward(
+        self, *, scales: Mapping[str, float] | None = None, **tensors: torch.Tensor
+    ) -> tuple[torch.Tensor, dict[str, float]]:
         values = {}
         for name, loss in self.losses.items():
             term = self.terms[name]
@@ -37,7 +39,11 @@ class LossBuilder(nn.Module):
             if missing:
                 raise ValueError(f"Missing inputs for loss {name}: {sorted(missing)}")
             values[name] = loss(*(tensors[key] for key in term.inputs))
-        total = sum(self.terms[name].coef * value for name, value in values.items())
+        scales = scales or {}
+        total = sum(
+            self.terms[name].coef * scales.get(name, 1.0) * value
+            for name, value in values.items()
+        )
         metrics = {name: value.detach().item() for name, value in values.items()}
         metrics["total"] = total.detach().item()
         return total, metrics

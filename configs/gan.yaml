@@ -11,7 +11,17 @@ defaults:
   - override metrics: patch_psnr
   - _self_
 
+generator:
+  checkpoint: ???
+
+model:
+  config:
+    checkpoint: ${generator.checkpoint}
+
 training:
+  _target_: src.training.gan_trainer.GANTrainerConfig
+  discriminator_warmup: 500
+  adversarial_ramp: 2000
   max_iterations: 30000
   monitor: psnr_outside_patch
 
@@ -19,19 +29,20 @@ loader:
   num_workers: 2
 
 optimizer:
-  lr: 0.0002
+  lr: 0.00005
   betas: [0.5, 0.999]
   weight_decay: 0.0
 scheduler:
-  eta_min: 0.00002
+  T_max: null  # Derived from the number of generator updates.
+  eta_min: 0.000005
 
 discriminator:
   optimizer:
-    lr: 0.0002
+    lr: 0.0001
     betas: [0.5, 0.999]
     weight_decay: 0.0
   scheduler:
-    eta_min: 0.00002
+    eta_min: 0.00001
 
 logger:
   config:
