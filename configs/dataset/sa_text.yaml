@@ -8,6 +8,7 @@ config:
   split: train
   seed: ${seed}
   test_size: 512
+  crop_size: 256
   mask_weights: [0.3, 0.4, 0.2, 0.1]
 
 transforms:

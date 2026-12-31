@@ -28,6 +28,7 @@ class SATextConfig(BaseDatasetConfig):
     split: Literal["train", "test"] = "train"
     seed: int = 42
     test_size: PositiveInt = 512
+    crop_size: int = Field(default=256, ge=128, le=512)
     # Empty, one text band, two text bands, random rectangle.
     mask_weights: tuple[Weight, Weight, Weight, Weight] = (0.3, 0.4, 0.2, 0.1)
 
@@ -131,14 +132,39 @@ class SAText(BaseDataset[MaskedBatch]):
                     draw.polygon(band, fill=1)
         return torch.from_numpy(np.array(mask, dtype=bool)).unsqueeze(0)
 
+    def __getitem__(self, index: int) -> MaskedBatch:
+        # Apply the degradation before cropping so its boundaries match the full frame.
+        return self._load_sample(index)
+
     def _load_sample(self, index: int) -> MaskedBatch:
         rng = random.Random(f"{self.config.seed}:{index}") if self.deterministic else random
         name, words = rng.choice(self.photos[index])
+        polygon = np.asarray(rng.choice(words))
         with Image.open(self.directory / "frames" / f"{name}.jpg") as image:
-            mask = self._mask(rng, rng.choice(words), image.size)
             pixels = np.array(image.convert("RGB"))
         clean = torch.from_numpy(pixels).permute(2, 0, 1).contiguous().float().div_(255)
-        return MaskedBatch(name=[name], src=clean.clone(), tgt=clean, mask=mask, hint=clean * mask)
+        source = clean.clone()
+        for transform in self.transforms:
+            source = transform(source)
+
+        size = self.config.crop_size
+        height, width = clean.shape[-2:]
+        x0, y0 = polygon.min(axis=0).tolist()
+        x1, y1 = polygon.max(axis=0).tolist()
+
+        # Leave context on both sides when the word and frame boundaries allow it.
+        def origin(start: int, end: int, extent: int) -> int:
+            margin = min(size // 16, (size - (end - start + 1)) // 2, start, extent - end - 1)
+            return rng.randint(max(0, end + 1 + margin - size), min(start - margin, extent - size))
+
+        left = origin(x0, x1, width)
+        top = origin(y0, y1, height)
+        region = (slice(None), slice(top, top + size), slice(left, left + size))
+        clean = clean[region].contiguous()
+        mask = self._mask(rng, polygon - [left, top], (size, size))
+        return MaskedBatch(
+            name=[name], src=source[region].contiguous(), tgt=clean, mask=mask, hint=clean * mask
+        )
 
     def collate_fn(self, raw_batch: list[MaskedBatch]) -> MaskedBatch:
         batch = self._base_batch_collate_impl(raw_batch)

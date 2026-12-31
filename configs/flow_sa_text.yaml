@@ -3,22 +3,17 @@ defaults:
   - override dataset: sa_text
   - _self_
 
-model:
-  config:
-    channels: [64, 128, 320, 448]
-    heads: 8
-
 training:
   max_iterations: 50000
   fp16: true
-  microbatch_size: 2
+  microbatch_size: 8
   num_candidates: 4
 
 loader:
   validation_size: 128
-  eval_batch_size: 2
+  eval_batch_size: 8
   num_workers: 2
 
 logger:
   config:
-    tags: [flow, mixed, sa-text, masked, full-frame]
+    tags: [flow, mixed, sa-text, masked, crop-256]
