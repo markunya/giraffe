@@ -1,10 +1,13 @@
 import hashlib
 from collections.abc import Mapping
+from contextlib import nullcontext
 from copy import deepcopy
 
 import torch
+import torch.distributed as dist
 from pydantic import Field, PositiveInt
 from torch import nn
+from torch.nn.parallel import DistributedDataParallel
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 from torch.optim.swa_utils import get_ema_multi_avg_fn
@@ -26,6 +29,8 @@ class FlowMatchingTrainerConfig(TrainerConfig):
     num_candidates: PositiveInt = 8
     sampling_seed: int = 42
     log_lpips: bool = False
+    fp16: bool = False
+    microbatch_size: PositiveInt | None = None
 
 
 class FlowMatchingTrainer(BaseTrainer[MaskedBatch]):
@@ -38,11 +43,17 @@ class FlowMatchingTrainer(BaseTrainer[MaskedBatch]):
         optimizer: Optimizer,
         criterion: nn.Module,
         train_loader: InfiniteDataloader[MaskedBatch],
-        logger: CometLogger,
+        logger: CometLogger | None,
         val_loader: DataLoader[MaskedBatch] | None = None,
         scheduler: LRScheduler | None = None,
         metrics: Mapping[str, BaseMetric] | None = None,
     ):
+        if dist.is_initialized():
+            self.network = DistributedDataParallel(
+                model, device_ids=[torch.cuda.current_device()], broadcast_buffers=False
+            )
+        else:
+            self.network = model
         ema = deepcopy(model).requires_grad_(False).eval()
         super().__init__(
             config=config,
@@ -54,6 +65,8 @@ class FlowMatchingTrainer(BaseTrainer[MaskedBatch]):
             schedulers={"model": scheduler} if scheduler is not None else None,
             metrics=metrics,
         )
+        self.fp16 = config.fp16 and self.device.type == "cuda"
+        self.scaler = torch.amp.GradScaler("cuda", enabled=self.fp16, init_scale=4096.0)
         self.model = model
         self.ema = ema
         self.optimizer = optimizer
@@ -78,28 +91,47 @@ class FlowMatchingTrainer(BaseTrainer[MaskedBatch]):
         start = torch.where(batch.mask, hint, torch.randn_like(clean))
         time = torch.rand(len(clean), device=clean.device)
         x = torch.lerp(start, clean, time[:, None, None, None])
-        velocity = self.model(x, time, batch.src * 2 - 1, hint, batch.mask)
-        errors = self.criterion(velocity, clean - start)
-        if errors.shape != velocity.shape:
-            raise ValueError("Flow matching needs an elementwise criterion (reduction=none)")
-        unknown = (~batch.mask).expand_as(errors)
-        loss = (errors * unknown).sum() / unknown.sum().clamp_min(1)
-        loss.backward()
+        # DDP averages gradients. Normalize each partial sum by the global unknown pixel count.
+        count = (~batch.mask).sum() * clean.shape[1]
+        if dist.is_initialized():
+            dist.all_reduce(count)
+        world_size = dist.get_world_size() if dist.is_initialized() else 1
+        denominator = count.clamp_min(1).float() / world_size
+
+        loss = clean.new_zeros(())
+        size = self.config.microbatch_size or len(clean)
+        for offset in range(0, len(clean), size):
+            part = slice(offset, offset + size)
+            sync = offset + size >= len(clean) or not dist.is_initialized()
+            with nullcontext() if sync else self.network.no_sync():
+                with torch.autocast(self.device.type, enabled=self.fp16):
+                    velocity = self.network(
+                        x[part], time[part], batch.src[part] * 2 - 1, hint[part], batch.mask[part]
+                    )
+                errors = self.criterion(velocity.float(), clean[part] - start[part])
+                if errors.shape != velocity.shape:
+                    raise ValueError("Flow matching needs an elementwise criterion (reduction=none)")
+                partial = (errors * ~batch.mask[part]).sum() / denominator
+                self.scaler.scale(partial).backward()
+                loss += partial.detach()
+
+        self.scaler.unscale_(self.optimizer)
         norm = nn.utils.clip_grad_norm_(
             self.model.parameters(), self.config.max_grad_norm or float("inf")
         )
-        self.optimizer.step()
-        if self.scheduler is not None:
-            self.scheduler.step()
-
-        # Limit the influence of random initialization during early EMA updates.
-        decay = min(self.config.ema_decay, self.step / (self.step + 10))
-        update = get_ema_multi_avg_fn(decay)
-        update(list(self.ema.parameters()), list(self.model.parameters()), self.step)
+        scale = self.scaler.get_scale()
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
+        if self.scaler.get_scale() >= scale:
+            if self.scheduler is not None:
+                self.scheduler.step()
+            decay = min(self.config.ema_decay, self.step / (self.step + 10))
+            update = get_ema_multi_avg_fn(decay)
+            update(list(self.ema.parameters()), list(self.model.parameters()), self.step)
 
         # BaseTrainer advances self.step only after train_step returns.
         completed_step = self.step + 1
-        if completed_step in self.config.ema_snapshot_steps:
+        if self.is_main and completed_step in self.config.ema_snapshot_steps:
             self._write_checkpoint(f"ema_{completed_step}.pt", {
                 "step": completed_step,
                 "model_config": self.ema.config.model_dump(mode="json"),
@@ -121,9 +153,10 @@ class FlowMatchingTrainer(BaseTrainer[MaskedBatch]):
             noise = torch.stack([
                 torch.randn(batch.src.shape[1:], generator=rng) for rng in generators
             ]).to(batch.src)
-            candidates.append(self.ema.sample(
-                batch.src, batch.hint, batch.mask, steps=self.config.sampling_steps, noise=noise
-            ))
+            with torch.autocast(self.device.type, enabled=self.fp16):
+                candidates.append(self.ema.sample(
+                    batch.src, batch.hint, batch.mask, steps=self.config.sampling_steps, noise=noise
+                ))
         return torch.stack(candidates, dim=1)
 
     def evaluate_batch(

@@ -1,16 +1,19 @@
 import copy
 import json
+import os
 import random
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import hydra
 import numpy as np
 import torch
+import torch.distributed as dist
 from hydra.core.hydra_config import HydraConfig
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
-from torch.utils.data import DataLoader, Subset, SubsetRandomSampler
+from torch.utils.data import DataLoader, DistributedSampler, Subset, SubsetRandomSampler
 
 from src.datasets.loader import InfiniteDataloader
 from src.training.trainer import resolve_device
@@ -31,17 +34,39 @@ def build_optimization(config: DictConfig, model: torch.nn.Module):
 
 @hydra.main(version_base="1.3", config_path="configs", config_name="config")
 def main(config: DictConfig) -> None:
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size == 1:
+        run(config, rank=0, world_size=1)
+        return
+    if HydraConfig.get().runtime.choices["trainer"] != "flow":
+        raise ValueError("Distributed training is supported only by the flow trainer")
+    local_rank = int(os.environ["LOCAL_RANK"])
+    torch.cuda.set_device(local_rank)
+    config.device = f"cuda:{local_rank}"
+    dist.init_process_group("nccl", timeout=timedelta(minutes=60))
+    try:
+        run(config, rank=dist.get_rank(), world_size=world_size)
+    finally:
+        dist.destroy_process_group()
+
+
+def run(config: DictConfig, rank: int, world_size: int) -> None:
     name = config.logger.config.experiment_name
     if name is None:
         choices = HydraConfig.get().runtime.choices
         name = "-".join(
             [choices["model"], choices["dataset"], choices["criterion"], uuid4().hex[:4]]
         )
+    if world_size > 1:
+        names = [name]
+        dist.broadcast_object_list(names, src=0)
+        name = names[0]
     if not name or Path(name).name != name or name in {".", ".."}:
         raise ValueError("Experiment name must be a non-empty directory name")
 
     run_dir = Path(config.training.run_dir).expanduser().resolve() / name
-    run_dir.mkdir(parents=True, exist_ok=False)
+    if rank == 0:
+        run_dir.mkdir(parents=True, exist_ok=False)
     config.training.run_dir = str(run_dir)
     config.logger.config.experiment_name = name
     config.evaluation_transform = OmegaConf.merge(
@@ -52,8 +77,9 @@ def main(config: DictConfig) -> None:
             config.training.max_iterations - config.training.discriminator_warmup
         )
     OmegaConf.resolve(config)
-    OmegaConf.save(config, run_dir / "config.yaml")
-    print(f"Experiment: {name}\nRun directory: {run_dir}", flush=True)
+    if rank == 0:
+        OmegaConf.save(config, run_dir / "config.yaml")
+        print(f"Experiment: {name}\nRun directory: {run_dir}", flush=True)
 
     random.seed(config.seed)
     np.random.seed(config.seed)
@@ -61,8 +87,15 @@ def main(config: DictConfig) -> None:
 
     training_config = instantiate(config.training)
     loader_config = instantiate(config.loader)
+    if loader_config.batch_size % world_size:
+        raise ValueError("Global batch size must be divisible by the number of ranks")
+    # Only rank zero downloads and indexes the shared dataset.
+    if rank != 0:
+        dist.barrier()
     dataset = instantiate(config.dataset)
-    validation_size = int(len(dataset) * loader_config.validation_fraction)
+    if world_size > 1 and rank == 0:
+        dist.barrier()
+    validation_size = loader_config.validation_size or int(len(dataset) * loader_config.validation_fraction)
     if not 0 < validation_size < len(dataset):
         raise ValueError("The split must contain at least one train and validation image")
     indices = torch.randperm(
@@ -70,19 +103,35 @@ def main(config: DictConfig) -> None:
     ).tolist()
     validation_indices = indices[:validation_size][:loader_config.validation_limit]
     train_indices = indices[validation_size:]
-    (run_dir / "split_indices.json").write_text(
-        json.dumps({"train": train_indices, "validation": validation_indices})
-    )
+    if rank == 0:
+        (run_dir / "split_indices.json").write_text(
+            json.dumps({"train": train_indices, "validation": validation_indices})
+        )
 
     validation_dataset = dataset.for_evaluation((instantiate(config.evaluation_transform),))
-    train_loader = InfiniteDataloader(
-        dataset,
-        batch_size=loader_config.batch_size,
-        num_workers=loader_config.num_workers,
-        sampler=SubsetRandomSampler(
+    if world_size > 1:
+        train_dataset = Subset(dataset, train_indices)
+        sampler = DistributedSampler(train_dataset, seed=config.seed, drop_last=True)
+    else:
+        train_dataset = dataset
+        sampler = SubsetRandomSampler(
             train_indices, generator=torch.Generator().manual_seed(config.seed)
-        ),
+        )
+    local_batch = loader_config.batch_size // world_size
+    print(f"Rank {rank}/{world_size}, local batch {local_batch}, device {config.device}", flush=True)
+    workers = loader_config.num_workers
+    worker_options = {}
+    if world_size > 1 and workers:
+        # Forking a process after NCCL initialization can deadlock.
+        worker_options = {"multiprocessing_context": "spawn", "prefetch_factor": 1}
+    train_loader = InfiniteDataloader(
+        train_dataset,
+        batch_size=local_batch,
+        num_workers=workers,
+        sampler=sampler,
         drop_last=True,
+        persistent_workers=bool(worker_options),
+        **worker_options,
     )
     validation_loader = DataLoader(
         Subset(validation_dataset, validation_indices),
@@ -92,6 +141,7 @@ def main(config: DictConfig) -> None:
         # Extra validation passes must not advance the training RNG.
         generator=torch.Generator().manual_seed(config.seed),
         shuffle=False,
+        **worker_options,
     )
     print(
         f"Train: {len(train_indices)}, validation: {len(validation_indices)}",
@@ -117,11 +167,13 @@ def main(config: DictConfig) -> None:
         }
         print(discriminator, flush=True)
     metrics = instantiate(config.metrics, _convert_="all")
-    print(f"Device: {device}\n{model}", flush=True)
+    if rank == 0:
+        print(f"Device: {device}\n{model}", flush=True)
 
-    logger = instantiate(config.logger)
+    logger = instantiate(config.logger) if rank == 0 else None
     try:
-        logger.log_config(config)
+        if logger is not None:
+            logger.log_config(config)
         trainer = instantiate(
             config.trainer,
             training_config,
@@ -137,8 +189,13 @@ def main(config: DictConfig) -> None:
             **trainer_kwargs,
         )
         # Start data augmentation from the same seed regardless of model size.
-        torch.manual_seed(config.seed)
+        torch.manual_seed(config.seed + rank)
+        if world_size > 1:
+            random.seed(config.seed + rank)
+            np.random.seed(config.seed + rank)
         trainer.fit()
+        if rank != 0:
+            return
 
         checkpoint_name = "best.pt" if training_config.monitor is not None else "last.pt"
         checkpoint = run_dir / "checkpoints" / checkpoint_name
@@ -155,6 +212,7 @@ def main(config: DictConfig) -> None:
             num_workers=loader_config.num_workers,
             collate_fn=test_dataset.collate_fn,
             shuffle=False,
+            **worker_options,
         )
         results = trainer.evaluate(test_loader, prefix="test")
         (run_dir / "test_metrics.json").write_text(json.dumps({
@@ -164,7 +222,8 @@ def main(config: DictConfig) -> None:
         }, indent=2))
         print(f"Test ({checkpoint_name}, iteration {trainer.step}): {results}", flush=True)
     finally:
-        logger.close()
+        if logger is not None:
+            logger.close()
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from typing import Generic
 
 import numpy as np
 import torch
+import torch.distributed as dist
 from pydantic import BaseModel as PydanticModel, ConfigDict, Field
 from torch import nn
 from torch.optim import Optimizer
@@ -54,7 +55,7 @@ class BaseTrainer(Generic[BatchT], ABC):
         models: Mapping[str, nn.Module],
         optimizers: Mapping[str, Optimizer],
         train_loader: InfiniteDataloader[BatchT],
-        logger: CometLogger,
+        logger: CometLogger | None,
         val_loader: DataLoader[BatchT] | None = None,
         schedulers: Mapping[str, LRScheduler] | None = None,
         metrics: Mapping[str, BaseMetric] | None = None,
@@ -67,6 +68,10 @@ class BaseTrainer(Generic[BatchT], ABC):
         self.schedulers = dict(schedulers) if schedulers is not None else {}
         self.train_loader = train_loader
         self.val_loader = val_loader
+        self.scaler: torch.amp.GradScaler | None = None
+        self.is_main = not dist.is_initialized() or dist.get_rank() == 0
+        if self.is_main and logger is None:
+            raise ValueError("The main process requires a logger")
         self.logger = logger
         self.step = 0
         self.best_metric: float | None = None
@@ -102,7 +107,10 @@ class BaseTrainer(Generic[BatchT], ABC):
         if len(self.train_loader) == 0:
             raise ValueError("Training loader yields no batches; check batch_size and drop_last")
         iterator = iter(self.train_loader)
-        with tqdm(total=self.config.max_iterations, initial=self.step, desc="Training", unit="batch") as progress:
+        with tqdm(
+            total=self.config.max_iterations, initial=self.step, desc="Training",
+            unit="batch", disable=not self.is_main,
+        ) as progress:
             for step in range(self.step + 1, self.config.max_iterations + 1):
                 self.to_train()
                 batch = next(iterator)
@@ -118,16 +126,20 @@ class BaseTrainer(Generic[BatchT], ABC):
                 is_last = step == self.config.max_iterations
 
                 if step % self.config.log_every == 0 or is_last:
-                    self.logger.log_metrics(
-                        {name: total / counts[name] for name, total in totals.items()},
-                        step=step,
-                        prefix="train",
-                    )
-                    self.logger.log_metrics(self.learning_rates(), step=step, prefix="lr")
+                    means = {name: total / counts[name] for name, total in totals.items()}
+                    if dist.is_initialized():
+                        reduced = torch.tensor(list(means.values()), device=self.device)
+                        dist.reduce(reduced, dst=0)
+                        if self.is_main:
+                            means = dict(zip(means, (reduced / dist.get_world_size()).tolist()))
+                    if self.is_main:
+                        self.logger.log_metrics(means, step=step, prefix="train")
+                        self.logger.log_metrics(self.learning_rates(), step=step, prefix="lr")
                     totals.clear()
                     counts.clear()
 
-                if self.val_loader is not None and (step % self.config.val_every == 0 or is_last):
+                validate = self.val_loader is not None and (step % self.config.val_every == 0 or is_last)
+                if self.is_main and validate:
                     metrics = self.validate()
                     if self.config.monitor is not None:
                         value = metrics[self.config.monitor]
@@ -140,8 +152,10 @@ class BaseTrainer(Generic[BatchT], ABC):
                             self.best_metric = value
                             self.save_checkpoint("best.pt")
 
-                if step % self.config.checkpoint_every == 0 or is_last:
+                if self.is_main and (step % self.config.checkpoint_every == 0 or is_last):
                     self.save_checkpoint("last.pt")
+                if validate and dist.is_initialized():
+                    dist.barrier()
 
     def validate(self) -> dict[str, float]:
         if self.val_loader is None:
@@ -224,6 +238,8 @@ class BaseTrainer(Generic[BatchT], ABC):
                 "mps": torch.mps.get_rng_state() if torch.backends.mps.is_available() else None,
             },
         }
+        if self.scaler is not None and self.scaler.is_enabled():
+            state["scaler"] = self.scaler.state_dict()
         return self._write_checkpoint(filename, state)
 
     def _write_checkpoint(self, filename: str, state: dict) -> Path:
@@ -247,6 +263,8 @@ class BaseTrainer(Generic[BatchT], ABC):
             optimizer.load_state_dict(state["optimizers"][name])
         for name, scheduler in self.schedulers.items():
             scheduler.load_state_dict(state["schedulers"][name])
+        if self.scaler is not None and self.scaler.is_enabled() and "scaler" in state:
+            self.scaler.load_state_dict(state["scaler"])
         self.step = state["step"]
         self.best_metric = state["best_metric"]
         rng = state["rng"]

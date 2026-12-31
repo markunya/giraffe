@@ -1,0 +1,14 @@
+_target_: src.datasets.sa_text.SAText
+_convert_: all
+config:
+  _target_: src.datasets.sa_text.SATextConfig
+  root: data/sa_text
+  source: Min-Jaewon/SA-Text
+  revision: 22a2ef2c6b7eb0a63259f44d5cbd0df767369ed5
+  split: train
+  seed: ${seed}
+  test_size: 512
+  mask_weights: [0.3, 0.4, 0.2, 0.1]
+
+transforms:
+  - ${transform}
